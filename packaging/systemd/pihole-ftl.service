@@ -1,0 +1,53 @@
+[Unit]
+Description=Pi-hole FTL DNS service
+Documentation=https://docs.pi-hole.net/
+After=network.target
+PartOf=network.target
+
+[Service]
+Type=simple
+User=pihole
+Group=pihole
+ExecStart=/opt/narrowgate/upstream/pihole-ftl/bin/pihole-FTL
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectLocale=true
+ProtectTimezone=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+RemoveIPC=true
+RestrictRealtime=true
+RuntimeDirectory=pihole-ftl
+RuntimeDirectoryMode=0755
+
+# Allow writable directories
+ReadWritePaths=/etc/pihole
+ReadWritePaths=/var/lib/pihole
+ReadWritePaths=/var/log/pihole
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=128
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pihole-FTL
+
+[Install]
+WantedBy=multi-user.target

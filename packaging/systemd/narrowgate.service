@@ -1,0 +1,55 @@
+[Unit]
+Description=Narrow Gate DNS service
+Documentation=https://github.com/narrowgate/narrowgate
+After=network.target narrowgate-php-ui.service unbound-narrowgate.service pihole-ftl.service
+Wants=narrowgate-php-ui.service unbound-narrowgate.service pihole-ftl.service
+PartOf=network.target
+
+[Service]
+Type=simple
+User=narrowgate
+Group=narrowgate
+EnvironmentFile=-/etc/narrowgate/narrowgate.env
+ExecStart=/usr/local/bin/narrowgate
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectLocale=true
+ProtectTimezone=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+RemoveIPC=true
+RestrictRealtime=true
+RuntimeDirectory=narrowgate
+RuntimeDirectoryMode=0755
+
+# Allow writable directories
+ReadWritePaths=/etc/narrowgate
+ReadWritePaths=/opt/narrowgate/lists
+ReadWritePaths=/var/log/narrowgate
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=256
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=narrowgate
+
+[Install]
+WantedBy=multi-user.target

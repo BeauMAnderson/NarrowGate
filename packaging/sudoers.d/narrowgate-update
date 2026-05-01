@@ -1,0 +1,1 @@
+narrowgate ALL=(root) NOPASSWD: /bin/systemctl start narrowgate-update.service, /bin/systemctl status narrowgate-update.service

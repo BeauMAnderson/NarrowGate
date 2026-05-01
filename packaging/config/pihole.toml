@@ -1,0 +1,90 @@
+# Pi-hole FTL Configuration for Narrow Gate
+# Copy to /etc/pihole/pihole.toml
+
+# =============================================================================
+# DNS SETTINGS
+# =============================================================================
+
+[dns]
+# Upstream DNS servers (Unbound by default)
+upstreams = ["127.0.0.1#5335"]
+
+# Enable query logging
+queryLogging = true
+
+# Block domain requests that are not FQDN or have no dots
+domainNeeded = true
+
+# Bogus private DNS reverse lookups
+bogusPriv = true
+
+# DNS listener mode: SINGLE, EXCLUSIVE, BIND, REPOINTER
+listeningMode = "SINGLE"
+
+# Network interface to bind to (set to "AUTO" for all interfaces)
+interface = "AUTO"
+
+# DNS port (53 = standard)
+port = 53
+
+# =============================================================================
+# CACHE SETTINGS
+# =============================================================================
+
+[dns.cache]
+# Maximum cache size
+size = 10000
+
+# Cache TTL optimizer (seconds)
+optimizer = 3600
+
+# =============================================================================
+# BLOCKING SETTINGS
+# =============================================================================
+
+[dns.blocking]
+# Enable blocking
+active = true
+
+# Blocking mode: NULL, IP, NXDOMAIN
+mode = "NULL"
+
+# EDNS client subnet handling
+edns = "TEXT"
+
+# =============================================================================
+# RATE LIMITING
+# =============================================================================
+
+[dns.rateLimit]
+# Maximum queries per interval
+count = 1000
+
+# Rate limit interval (seconds)
+interval = 60
+
+# =============================================================================
+# DATABASE SETTINGS
+# =============================================================================
+
+[database]
+# Database file path
+database = "/etc/pihole/pihole-FTL.db"
+
+# Maximum database retention days
+maxDBdays = 30
+
+# =============================================================================
+# FILE PATHS
+# =============================================================================
+
+[files]
+# FTL database
+database = "/etc/pihole/pihole-FTL.db"
+
+[files.log]
+# FTL log file
+ftl = "/var/log/pihole/FTL.log"
+
+# DNSmasq log file (legacy)
+dnsmasq = "/var/log/pihole/pihole.log"

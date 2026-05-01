@@ -1,0 +1,54 @@
+[Unit]
+Description=Narrow Gate PHP Web UI
+Documentation=https://github.com/narrowgate/narrowgate
+After=network.target
+PartOf=network.target
+
+[Service]
+Type=simple
+User=narrowgate
+Group=narrowgate
+EnvironmentFile=-/etc/narrowgate/narrowgate.env
+ExecStart=php -S 127.0.0.1:9080 -t /opt/narrowgate/ui-php/public /opt/narrowgate/ui-php/router.php
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=10s
+TimeoutStopSec=10s
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectLocale=true
+ProtectTimezone=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+RestrictRealtime=true
+RuntimeDirectory=narrowgate-php
+RuntimeDirectoryMode=0755
+
+# Allow writable directories
+ReadWritePaths=/opt/narrowgate/ui-php
+ReadWritePaths=/opt/narrowgate/lists
+ReadWritePaths=/var/log/narrowgate
+
+# Resource limits
+LimitNOFILE=1024
+LimitNPROC=32
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=narrowgate-php
+
+[Install]
+WantedBy=multi-user.target

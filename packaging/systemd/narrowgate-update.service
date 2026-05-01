@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+# Narrow Gate Update Service - triggered via API
+# This service runs when the user requests an update via the web UI
+
+LOGFILE="/var/log/narrowgate/update.log"
+REPO_URL="${NARROWGATE_REPO_URL:-}"
+INSTALL_DIR="/opt/narrowgate"
+
+log() {
+    echo "[$(date -u +"%Y-%m-%d %H:%M:%S")] $*" >> "$LOGFILE"
+}
+
+log "Starting Narrow Gate update..."
+
+if [[ -z "$REPO_URL" ]]; then
+    log "ERROR: REPO_URL not configured"
+    exit 1
+fi
+
+cd "$INSTALL_DIR"
+
+# Check if git is available
+if ! command -v git >/dev/null 2>&1; then
+    log "ERROR: git not available"
+    exit 1
+fi
+
+# Fetch latest changes
+log "Fetching latest changes from $REPO_URL..."
+git fetch --tags origin
+git pull --ff-only origin main
+
+# Sync upstream if available
+if [[ -f ./scripts/sync-upstream.sh ]]; then
+    log "Syncing upstream repositories..."
+    ./scripts/sync-upstream.sh
+fi
+
+# Rebuild
+log "Rebuilding Narrow Gate..."
+VERSION="$(cat VERSION)"
+COMMIT="$(git rev-parse --short HEAD)"
+BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+TMP_BIN="$(mktemp)"
+go build -ldflags "-X main.version=$VERSION -X main.commit=$COMMIT -X main.buildTime=$BUILD_TIME" \
+    -o "$TMP_BIN" ./cmd/narrowgate
+
+# Atomic swap
+install -m 755 "$TMP_BIN" /usr/local/bin/narrowgate
+rm -f "$TMP_BIN"
+
+log "Restarting services..."
+systemctl restart narrowgate
+systemctl restart narrowgate-php-ui
+
+log "Update complete. New version: $VERSION ($COMMIT)"

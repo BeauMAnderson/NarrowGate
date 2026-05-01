@@ -1,0 +1,53 @@
+[Unit]
+Description=Unbound DNS Resolver (Narrow Gate)
+Documentation=https://unbound.docs.nlnetlabs.nl/
+After=network.target
+PartOf=network.target
+
+[Service]
+Type=simple
+User=unbound
+Group=unbound
+ExecStart=/opt/narrowgate/upstream/unbound/sbin/unbound -d -c /etc/narrowgate/unbound.conf
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectLocale=true
+ProtectTimezone=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+RemoveIPC=true
+RestrictRealtime=true
+RuntimeDirectory=narrowgate-unbound
+RuntimeDirectoryMode=0755
+
+# Allow writable directories
+ReadWritePaths=/etc/narrowgate
+ReadWritePaths=/var/log/narrowgate
+ReadWritePaths=/run/narrowgate-unbound
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=128
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=unbound
+
+[Install]
+WantedBy=multi-user.target

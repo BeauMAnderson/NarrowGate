@@ -1,0 +1,310 @@
+name: Upstream Sync Monitor
+
+on:
+  # Check for upstream updates daily at 2:00 AM UTC
+  schedule:
+    - cron: '0 2 * * *'
+  
+  # Allow manual trigger for immediate sync
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force PR creation even if no updates'
+        required: false
+        default: 'false'
+
+env:
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: github-actions[bot]@users.noreply.github.com
+
+jobs:
+  # =============================================================================
+  # CHECK FOR UPDATES
+  # =============================================================================
+  check-updates:
+    name: Check Upstream Repositories
+    runs-on: ubuntu-latest
+    outputs:
+      has_updates: ${{ steps.check.outputs.has_updates }}
+      update_details: ${{ steps.check.outputs.details }}
+      repo_data: ${{ steps.check.outputs.repo_data }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Check for updates
+        id: check
+        run: |
+          python3 << 'PYTHON_SCRIPT'
+          import os
+          import json
+          import requests
+          import subprocess
+          
+          # Upstream repositories to monitor
+          UPSTREAM_REPOS = {
+              'pi-hole': 'https://github.com/pi-hole/pi-hole',
+              'FTL': 'https://github.com/pi-hole/FTL',
+              'web': 'https://github.com/pi-hole/web',
+              'docker-pi-hole': 'https://github.com/pi-hole/docker-pi-hole',
+              'unbound': 'https://github.com/NLnetLabs/unbound',
+          }
+          
+          def get_latest_commit(repo_url):
+              """Get the latest commit SHA from a GitHub repository."""
+              api_url = repo_url.replace('https://github.com/', 'https://api.github.com/repos/')
+              try:
+                  response = requests.get(api_url, headers={'Accept': 'application/vnd.github.v3+json'})
+                  response.raise_for_status()
+                  return response.json()['default_branch'], response.json()['default_branch']
+              except:
+                  # Fallback to git ls-remote
+                  result = subprocess.run(
+                      ['git', 'ls-remote', repo_url, 'HEAD'],
+                      capture_output=True, text=True
+                  )
+                  if result.returncode == 0:
+                      parts = result.stdout.strip().split()
+                      return parts[0], 'HEAD'
+                  return None, None
+          
+          def get_repo_info(name, url):
+              """Get current and latest commit info for a repository."""
+              api_url = url.replace('https://github.com/', 'https://api.github.com/repos/')
+              
+              # Try API first
+              try:
+                  response = requests.get(api_url, headers={'Accept': 'application/vnd.github.v3+json'})
+                  if response.status_code == 200:
+                      data = response.json()
+                      branch = data.get('default_branch', 'main')
+                      
+                      # Get latest commit
+                      commits_url = f"{api_url}/commits/{branch}"
+                      commits_response = requests.get(commits_url, headers={'Accept': 'application/vnd.github.v3+json'})
+                      if commits_response.status_code == 200:
+                          latest = commits_response.json()['sha']
+                      else:
+                          latest = None
+                  else:
+                      latest = None
+                      branch = 'main'
+              except Exception as e:
+                  print(f"API error for {name}: {e}")
+                  latest = None
+                  branch = 'main'
+              
+              return {
+                  'name': name,
+                  'url': url,
+                  'branch': branch,
+                  'latest': latest,
+              }
+          
+          # Check all upstream repos
+          results = []
+          for name, url in UPSTREAM_REPOS.items():
+              info = get_repo_info(name, url)
+              results.append(info)
+              print(f"{name}: {info['latest'] or 'unknown'}")
+          
+          # Save repo data as JSON output
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f"repo_data={json.dumps(results)}\n")
+          
+          print(f"\nChecked {len(results)} repositories")
+          PYTHON_SCRIPT
+
+      - name: Parse results
+        id: parse
+        run: |
+          python3 << 'PYTHON_SCRIPT'
+          import os
+          import json
+          
+          repo_data = json.loads('${{ toJson(steps.check.outputs.repo_data) }}'.replace("'", "''"))
+          
+          # Current versions from versions.json
+          versions_file = 'upstream/versions.json'
+          current_versions = {}
+          
+          if os.path.exists(versions_file):
+              with open(versions_file) as f:
+                  data = json.load(f)
+                  for name, info in data.get('repos', {}).items():
+                      current_versions[name] = info.get('commit', '')
+          
+          # Check for updates
+          has_updates = False
+          update_details = []
+          
+          for repo in repo_data:
+              name = repo['name']
+              current = current_versions.get(name, '')
+              latest = repo.get('latest', '')
+              
+              if latest and current != latest:
+                  has_updates = True
+                  update_details.append({
+                      'name': name,
+                      'current': current,
+                      'latest': latest,
+                  })
+          
+          print(f"Has updates: {has_updates}")
+          print(f"Update details: {json.dumps(update_details)}")
+          
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f"has_updates={'true' if has_updates else 'false'}\n")
+              f.write(f"details={json.dumps(update_details)}\n")
+          PYTHON_SCRIPT
+
+      - name: Show check results
+        run: |
+          echo "Has updates: ${{ steps.parse.outputs.has_updates }}"
+          echo "Update details: ${{ steps.parse.outputs.details }}"
+
+  # =============================================================================
+  # CREATE UPDATE PR
+  # =============================================================================
+  create-pr:
+    name: Create Upstream Sync PR
+    needs: check-updates
+    runs-on: ubuntu-latest
+    if: needs.check-updates.outputs.has_updates == 'true' || github.event.inputs.force == 'true'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Git config
+        run: |
+          git config user.name "$GIT_AUTHOR_NAME"
+          git config user.email "$GIT_AUTHOR_EMAIL"
+
+      - name: Sync upstream repositories
+        run: |
+          chmod +x ./scripts/sync-upstream.sh
+          ./scripts/sync-upstream.sh
+
+      - name: Check changes
+        id: changes
+        run: |
+          git status
+          if git diff --stat | grep -q '.'; then
+            echo "has_changes=true" >>$GITHUB_OUTPUT
+            echo "changes=$(git diff --stat)" >> $GITHUB_OUTPUT
+          else
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Display update details
+        run: |
+          echo "Updates found:"
+          echo "${{ needs.check-updates.outputs.update_details }}"
+
+      - name: Create branch for PR
+        if: steps.changes.outputs.has_changes == 'true'
+        run: |
+          BRANCH_NAME="chore/sync-upstream-$(date +%Y%m%d-%H%M%S)"
+          echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
+          git checkout -b "$BRANCH_NAME"
+          git add upstream/
+          git commit -m "chore: sync upstream repositories
+
+          Update upstream components:
+          ${{ needs.check-updates.outputs.update_details }}
+
+          Co-authored-by: github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
+
+      - name: Push branch
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git push -u origin ${{ env.branch_name }}
+
+      - name: Create PR
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Get update details for PR body
+          UPDATE_DETAILS='${{ needs.check-updates.outputs.update_details }}'
+          
+          # Create PR using GitHub CLI or curl
+          gh pr create \
+            --title "chore: sync upstream repositories" \
+            --body "## Upstream Sync Update
+
+This PR syncs upstream repositories to their latest versions.
+
+### Updates
+
+$UPDATE_DETAILS
+
+### Action Required
+
+1. Review the changes to upstream components
+2. Run the build-upstream script to test
+3. Merge when ready
+
+### Automated
+
+This PR was created automatically by the upstream-sync workflow.
+Schedule: Daily at 2:00 AM UTC" \
+            --base main \
+            --head ${{ env.branch_name }}
+
+      - name: Find PR number
+        if: steps.changes.outputs.has_changes == 'true'
+        id: pr-number
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR_NUM=$(gh pr list --head ${{ env.branch_name }} --json number --jq '.[0].number')
+          echo "pr_number=$PR_NUM" >> $GITHUB_OUTPUT
+
+      - name: Add PR summary
+        if: steps.changes.outputs.has_changes == 'true'
+        run: |
+          echo "## Upstream Sync PR Created"
+          echo ""
+          echo "PR #${{ steps.pr-number.outputs.pr_number }}"
+          echo ""
+          echo "Review and merge when ready."
+
+      - name: No changes message
+        if: steps.changes.outputs.has_changes == 'false'
+        run: |
+          echo "No upstream changes detected."
+          echo "All repositories are up to date."
+
+  # =============================================================================
+  # SKIP NOTIFICATION (when no updates)
+  # =============================================================================
+  no-updates:
+    name: No Updates Found
+    runs-on: ubuntu-latest
+    if: needs.check-updates.outputs.has_updates == 'false'
+    steps:
+      - name: No updates message
+        run: |
+          echo "Daily upstream check complete."
+          echo "No updates available for Pi-hole or Unbound."
+          echo ""
+          echo "Current tracked versions:"
+          cat upstream/versions.json 2>/dev/null || echo "No versions file found"

@@ -1,0 +1,124 @@
+#!/bin/sh
+set -e
+
+if ! id unbound >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin unbound || true
+fi
+if ! id pihole >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin pihole || true
+fi
+if ! id narrowgate >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin narrowgate || true
+fi
+
+install -d -m 750 /etc/narrowgate
+install -d -m 755 /etc/pihole /var/lib/pihole /var/log/narrowgate /var/log/pihole
+chown -R pihole:pihole /var/lib/pihole /var/log/pihole || true
+chown -R unbound:unbound /var/log/narrowgate || true
+chown root:pihole /etc/pihole || true
+chmod 775 /etc/pihole || true
+usermod -a -G pihole narrowgate || true
+chown root:narrowgate /etc/narrowgate || true
+if [ -d /opt/narrowgate ]; then
+  mkdir -p /opt/narrowgate/lists /opt/narrowgate/assets /opt/narrowgate/ui-php
+  chown -R narrowgate:narrowgate /opt/narrowgate/lists /opt/narrowgate/assets /opt/narrowgate/ui-php || true
+fi
+
+set_env_kv() {
+  file="$1"
+  key="$2"
+  val="$3"
+  if grep -q "^${key}=" "$file"; then
+    sed -i "s|^${key}=.*|${key}=${val}|" "$file"
+  else
+    echo "${key}=${val}" >> "$file"
+  fi
+}
+
+detect_interfaces() {
+  if command -v ip >/dev/null 2>&1; then
+    ip -o link show | awk -F': ' '{print $2}' | grep -v '^lo$' || true
+  else
+    ls /sys/class/net 2>/dev/null | grep -v '^lo$' || true
+  fi
+}
+
+choose_interface() {
+  list="$(detect_interfaces)"
+  wired="$(echo "$list" | grep -E '^(e|en|eth|eno|ens|enp)' || true)"
+  if [ -n "$wired" ]; then
+    echo "$wired" | head -n1
+  else
+    echo "$list" | head -n1
+  fi
+}
+
+iface="$(choose_interface)"
+if [ -n "$iface" ] && [ -f /etc/pihole/pihole.toml ]; then
+  sed -i 's/^listeningMode = .*/listeningMode = "SINGLE"/' /etc/pihole/pihole.toml || true
+  sed -i "s/^interface = .*/interface = \"${iface}\"/" /etc/pihole/pihole.toml || true
+  sed -i 's/^port = .*/port = 53/' /etc/pihole/pihole.toml || true
+fi
+
+if [ -f /etc/narrowgate/narrowgate.env ]; then
+  user="$(grep '^NARROWGATE_UI_USER=' /etc/narrowgate/narrowgate.env | cut -d= -f2-)"
+  pass="$(grep '^NARROWGATE_UI_PASS=' /etc/narrowgate/narrowgate.env | cut -d= -f2-)"
+  if [ -z "$user" ]; then
+    user="admin"
+    set_env_kv /etc/narrowgate/narrowgate.env NARROWGATE_UI_USER "$user"
+  fi
+  if [ -z "$pass" ]; then
+    pass="$(openssl rand -base64 16)"
+    echo "Generated Narrow Gate UI password for user '${user}': ${pass}"
+    set_env_kv /etc/narrowgate/narrowgate.env NARROWGATE_UI_PASS "$pass"
+  fi
+fi
+
+if [ ! -s /etc/narrowgate/api.token ] && command -v openssl >/dev/null 2>&1; then
+  token="$(openssl rand -hex 32)"
+  echo "$token" > /etc/narrowgate/api.token
+fi
+if [ -f /etc/narrowgate/api.token ]; then
+  chown root:narrowgate /etc/narrowgate/api.token || true
+  chmod 640 /etc/narrowgate/api.token || true
+fi
+
+if [ ! -s /etc/narrowgate/users.json ] && command -v php >/dev/null 2>&1; then
+  user="$(grep '^NARROWGATE_UI_USER=' /etc/narrowgate/narrowgate.env | cut -d= -f2-)"
+  pass="$(grep '^NARROWGATE_UI_PASS=' /etc/narrowgate/narrowgate.env | cut -d= -f2-)"
+  if [ -n "$user" ] && [ -n "$pass" ]; then
+    NG_USER="$user" NG_PASS="$pass" php -r 'echo json_encode(["users"=>[["username"=>getenv("NG_USER"),"hash"=>password_hash(getenv("NG_PASS"), PASSWORD_DEFAULT)]]], JSON_PRETTY_PRINT);' > /etc/narrowgate/users.json
+  fi
+fi
+if [ -f /etc/narrowgate/users.json ]; then
+  chown root:narrowgate /etc/narrowgate/users.json || true
+  chmod 640 /etc/narrowgate/users.json || true
+fi
+
+if command -v openssl >/dev/null 2>&1; then
+  mkdir -p /etc/narrowgate/tls
+  if [ ! -f /etc/narrowgate/tls/server.crt ] || [ ! -f /etc/narrowgate/tls/server.key ]; then
+    openssl req -x509 -nodes -newkey rsa:2048 -days 825 \
+      -subj "/CN=narrowgate.local" \
+      -keyout /etc/narrowgate/tls/server.key -out /etc/narrowgate/tls/server.crt || true
+    chmod 600 /etc/narrowgate/tls/server.key || true
+    chmod 644 /etc/narrowgate/tls/server.crt || true
+  fi
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  systemctl enable --now unbound-narrowgate || true
+  systemctl enable --now pihole-ftl || true
+  systemctl enable --now narrowgate-php-ui || true
+  systemctl enable --now narrowgate || true
+fi
+
+if [ -f /etc/sudoers.d/narrowgate-update ]; then
+  chmod 440 /etc/sudoers.d/narrowgate-update || true
+fi
+if [ -f /etc/polkit-1/rules.d/49-narrowgate-update.rules ]; then
+  chmod 644 /etc/polkit-1/rules.d/49-narrowgate-update.rules || true
+fi
+
+exit 0
